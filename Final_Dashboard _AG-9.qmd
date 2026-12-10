@@ -1,0 +1,461 @@
+---
+title: "Data analysis and dashboard AG-9"
+author: "Rishikesh Ravi, Ricky Tran and Muhamed Toure"
+date: today
+format:
+  dashboard:
+    embed-resources: true
+    scrolling: true
+    theme: cosmo
+    code-fold: true
+execute:
+  echo: true
+---
+
+# Introduction
+
+### Topical Overview
+**Topical Overview**
+
+![ Residential neighborhood in Seattle, Washington](housing.png){width="70%" fig-align="center"}
+
+*Photo by Mark Hatfield / [iStock](https://www.istockphoto.com/photo/neighborhood-in-seattle-washington-gm1441782941-481387159).*
+
+Rent is one of the largest monthly expenses for many households, and both rental costs and household income vary across Washington. Our project compares median household income with typical rental costs across 20 of Washington's 39 counties using data from 2023.
+
+UW researchers ([Washington Center for Real Estate Research](https://wcrer.be.uw.edu/wp-content/uploads/sites/60/2025/12/State-of-the-State-2025-Final-v2.pdf)) suggest that rent has remained relatively affordable for median-income renters over the last decade. However, statewide data does not tell the whole story because rental costs and household income differ across counties.
+
+We join two datasets by county name, using data from 2023 for both:
+
+-   [Median Household Income — Washington State Office of Financial Management](https://ofm.wa.gov/wp-content/uploads/sites/default/files/public/dataresearch/economy/median_household_income_estimates.xlsx)
+
+-   [County Rental Data — Zillow Research](https://files.zillowstatic.com/research/public_csvs/zori/County_zori_uc_sfrcondomfr_sm_month.csv)
+
+High rent does not always mean a place is less affordable because household income may also be higher. By comparing rental costs with household income, we can better understand differences in housing affordability across Washington counties.
+
+### Limitations
+
+**Limitations**
+
+
+1.  County-level data may hide differences within individual communities.
+
+2.  Our analysis does not include utilities or other expenses such as food, transportation, and childcare.
+
+3.  Median household income includes both renters and homeowners.
+
+4.  Zillow measures typical market rents rather than the actual rent paid by every household.
+
+5.  Only 20 of Washington's 39 counties had matching data for our analysis.
+
+
+### Why This Matters and Ethical Considerations
+
+**Why this matters:** Housing is one of the biggest costs for students, workers, and families. Comparing rent with local income shows where rent is more manageable, which rent prices alone cannot show.
+
+**Ethical considerations:** County averages should not be used to judge individual renters, because they hide differences between households. The 19 counties without Zillow data are left out, so our conclusions do not describe them.
+
+
+### Data Context
+
+**Data Context**
+
+**Median Household Income:** Provided by the [Washington State Office of Financial Management](https://ofm.wa.gov/wp-content/uploads/sites/default/files/public/dataresearch/economy/median_household_income_estimates.xlsx). The original imported dataset contained 63 rows, which we cleaned to obtain 2023 median household income estimates for all 39 Washington counties. Median income represents the middle point where half of households earn more and half earn less. This dataset allows us to compare household income across Washington, but it includes both renters and homeowners rather than renters alone. OFM provides county-level estimates of household income, allowing us to compare the economic conditions of different counties during the same year.
+
+**Zillow County Rent Data:** Provided by [Zillow Research](https://files.zillowstatic.com/research/public_csvs/zori/County_zori_uc_sfrcondomfr_sm_month.csv) 
+through the Zillow Observed Rent Index (ZORI). The original imported dataset contained 1,366 rows representing counties across the United States. We calculated average monthly rent using the 12 months of 2023, retaining 20 Washington counties with complete rental data. This dataset allows us to compare typical market rental costs across counties, but it does not measure the actual rent paid by every household. Zillow uses rental listing data to estimate typical market rents and account for differences in the types of rental properties available.
+
+Zillow estimates typical market rent from rental listings it observes, with one value per county per month. A benefit is consistent monthly measurement across counties; a shortcoming is that it reflects listed rentals only, so it can miss unlisted rentals, older leases, and counties with few listings, which are the counties missing from our analysis.
+
+### Research Questions
+
+**Research Questions**
+
+1.  **How does the ratio of median household income to annual rent vary geographically across Washington counties in 2023?**
+
+2.  **Which Washington counties had the lowest and highest annual rent-to-income ratios in 2023, and which counties fall below the 30% affordability benchmark?**
+
+3.  **Do counties with lower median household income also have lower average monthly rents in 2023?**
+
+# Research Question 1
+
+## Row {height="500px"}
+
+### Research Question
+
+**Research Question and Approach**
+
+How does the ratio of median household income to annual rent vary geographically across Washington counties in 2023? -\> Basically - where is rent more affordable?
+
+for that we do 2 things - calculate the ratio to compare the relative incomes fairly, and then apply that on a map.
+We calculate the ratio of median household income to yearly rent so that counties with different income levels can be compared fairly, and then we show it on a map to see whether similar counties are located near each other.
+
+::: {.card title="Data Preparation"}
+
+```{r}
+library(dplyr)
+library(stringr)
+library(ggplot2)
+library(maps)
+library(plotly)
+
+
+median_household_income <- read.csv("~/Shared/AG-9/median_household_income_estimates-2.csv")
+zillow_rent_data <- read.csv("~/Shared/AG-9/zillow_county_rent.csv")
+
+```
+
+### Data Cleaning
+
+**Data Cleaning**
+
+We clean both datasets to ensure county names are consistent and to retain the relevant rental and income data from 2023.
+
+```{r}
+
+
+zillow_cleaned <- zillow_rent_data |>
+  filter(State == "WA") |>
+  select(RegionName, matches("^X?2023")) |>
+  mutate(county = str_squish(str_remove(RegionName, " County$"))) |>
+  filter(if_all(matches("^X?2023"), ~ !is.na(.x))) |>
+  mutate(avg_monthly_rent = rowMeans(across(matches("^X?2023")))) |>
+  select(county, avg_monthly_rent)
+
+median_household_income_cleaned <- median_household_income |>
+  slice(7:45) |>
+  rename(county = 1, income_raw = X.12) |>
+  select(county, income_raw) |>
+  mutate(
+    county = trimws(county),
+    income_2023 = as.numeric(gsub(",", "", income_raw))
+  ) |>
+  select(county, income_2023)
+
+```
+
+### Joining datasets
+
+**Joining Datasets**
+
+We join the datasets by county name so we can compare rental costs with household income for counties with matching data.
+
+```{r}
+
+rent_income_joined <- inner_join(
+  zillow_cleaned,
+  median_household_income_cleaned,
+  by = "county"
+)
+
+head(rent_income_joined)
+
+```
+
+## Row {height="450px"}
+
+### Preparing Map data
+
+**Preparing Map Data**
+
+We calculate income-to-rent ratios and combine them with geographic county boundaries to visualize regional differences in affordability.
+
+```{r}
+rent_income_joined = rent_income_joined |>
+  mutate(
+    income_to_rent_ratio = income_2023 / (avg_monthly_rent * 12),
+    county_key = tolower(county)
+  )
+
+wa_map = map_data("county", "washington")
+wa_map_joined = wa_map |>
+  left_join(rent_income_joined, by= c("subregion"= "county_key"))
+
+counties = wa_map_joined |>
+  filter(!is.na(income_to_rent_ratio)) |>
+  group_by(county, income_to_rent_ratio) |>
+  summarize(
+    lat = mean(range(lat)),
+    long = mean(range(long)),
+    .groups = "drop"
+  )
+
+```
+
+:::
+
+## Row {height="650px"}
+
+### Geographic Visualization
+
+**Geographic Visualization**
+
+We use a map to identify geographic patterns in housing affordability across Washington counties.
+
+
+```{r}
+map_plot = ggplot(wa_map_joined, aes(x = long, y = lat, group = group,
+                          fill = income_to_rent_ratio)) +
+  geom_polygon(color = "white") +
+  geom_text(data = counties, aes(x = long, y = lat, label =
+                                 round(income_to_rent_ratio, 1)), inherit.aes = FALSE) +
+  coord_quickmap() +
+  scale_fill_viridis_c(option = "viridis", na.value = "grey",
+                       name = "Income ÷\n annual rent") +
+  labs(
+    title = "median household income to rent ratio by WA counties in 2023",
+    x= NULL, y=NULL
+  ) +
+  theme_void()
+ggplotly(map_plot)
+```
+**`geom_polygon()`**: Draws each county's shape from those coordinates and fills it with a color based on its ratio. Bar charts and scatterplots from class could not show where counties are located, so we could not see geographic patterns without it. We learned it from the ggplot2 documentation and by adjusting the `group` and `fill` settings until the map displayed correctly.
+
+**Map Interpretation and Findings**
+How to read the map: Each county is colored from dark purple (3.5) to bright yellow (4.5+) and the ratio is printed on it. Brighter means the income share is higher and therefore the rent is more affordable. Grey means that there is no data.
+
+**Research Question**
+1.  Our dataset includes 20 counties, with income-to-rent ratios ranging from approximately 3.48 in Skagit County to 4.75 in Cowlitz County.
+2.  Estimated annual rent represents approximately 21% to 29% of median household income across the counties analyzed.
+3.  This suggests that higher rental costs do not necessarily mean lower housing affordability, since household income also plays a role.
+4.  The map helps us identify geographic differences in housing affordability that may be harder to recognize using a traditional bar chart.
+
+# Research Question 2
+
+## Row {height="160px"}
+
+### Research Question
+
+Which Washington counties had the lowest and highest annual rent-to-income ratios in 2023, and which counties fall below the 30% benchmark?
+
+We compare annualized market rent with median annual household income to examine relative rental affordability across the 20 counties in our dataset.
+
+```{r}
+rent_analysis <- rent_income_joined |>
+  mutate(
+    rent_to_income_pct = (avg_monthly_rent * 12 / income_2023) * 100,
+    affordability_group = if_else(
+      rent_to_income_pct < 30,
+      "Below 30%",
+      "30% or higher"
+    )
+  ) |>
+  arrange(desc(rent_to_income_pct))
+
+
+```
+
+## Row {height="650px"}
+
+### Rent-to-Income Ratio Comparison
+**Rent-to-Income Ratio Comparison**
+
+```{r}
+bar_plot = ggplot(
+  rent_analysis,
+  aes(
+    x = reorder(county, rent_to_income_pct),
+    y = rent_to_income_pct,
+    fill = affordability_group
+  )
+) +
+  geom_col() +
+  geom_text(
+  aes(label = paste0(round(rent_to_income_pct, 1), "%")),
+  hjust = -0.15,
+  size = 3
+) +
+scale_fill_manual(
+  values = c(
+    "Below 30%" = "steelblue",
+    "30% or higher" = "tomato"
+  )
+) +
+  geom_hline(
+    yintercept = 30,
+    linetype = "dashed",
+    color = "red"
+  ) +
+  coord_flip() +
+  labs(
+    title = "Estimated Rent-to-Income Ratios Across Washington Counties",
+    subtitle = "Annualized Zillow market rent relative to median household income, 2023",
+    x = "County",
+    y = "Annualized rent as a share of median income (%)",
+    fill = "Comparison with 30%",
+    caption = "Sources: Zillow ZORI and Washington OFM (2023).
+County-level estimates, not actual household rent burdens."
+  ) +
+  theme_minimal()
+ggplotly(bar_plot)
+```
+
+## Row {height="400px"}
+
+### Summary Statistics
+**Summary Statistics**
+
+```{r}
+rent_analysis |>
+  summarize(
+    `Counties Analyzed` = n(),
+    `Lowest Ratio (%)` = round(min(rent_to_income_pct), 2),
+    `Highest Ratio (%)` = round(max(rent_to_income_pct), 2),
+    `Median Ratio (%)` = round(median(rent_to_income_pct), 2),
+    `Counties Below 30%` = sum(rent_to_income_pct < 30),
+    `Counties At or Above 30%` = sum(rent_to_income_pct >= 30)
+  ) |>
+  knitr::kable()
+```
+
+### Research Question and Analysis
+**Research Question and Analysis**
+
+To examine rental affordability across Washington counties, we calculated the ratio of annualized average rent to median annual household income for 2023. We multiplied Zillow's average monthly rent by twelve and divided the result by the county's median household income from OFM, expressing the result as a percentage.
+
+We chose a horizontal bar chart because it allows us to rank and directly compare individual counties by their estimated rent-to-income percentages. We also included a reference line at 30%, a commonly used benchmark for housing cost burden, to provide additional context for our findings.
+
+The 30% benchmark is intended to provide a standardized reference for housing affordability rather than a universal measure of financial well-being. Households spending the same percentage of their income on housing may still experience different financial circumstances depending on their income levels, household composition, and other living expenses.
+
+Our results show that Skagit County had the highest rent-to-income ratio at approximately 28.76%, followed by Whitman County at 26.79% and Whatcom County at 26.53%. On the other hand, Cowlitz County had the lowest ratio at 21.07%, followed by King County at 21.47% and Benton County at 21.68%. The median ratio across the 20 counties was approximately 23.67%, and all 20 counties fell below the 30% benchmark.
+
+One particularly interesting finding is that King County had the highest average monthly rent among the counties analyzed but had the second-lowest rent-to-income ratio. In comparison, Whitman County had substantially lower monthly rent but the second-highest rent-to-income ratio. This suggests that lower rental prices do not necessarily translate into greater rental affordability when local household income is taken into consideration.
+
+Although all counties in our sample fell below the 30% benchmark, this does not necessarily mean that housing is affordable for all residents. Our analysis compares estimated market rent with median income across all households, rather than measuring the actual housing expenses and income of individual renters. Therefore, these results should be interpreted as a relative comparison between counties rather than a direct measure of household housing cost burden.
+
+Furthermore, household income may include the earnings of multiple individuals within a household. A single-income household or an individual moving from a lower-income county without a corresponding increase in income may therefore experience significantly different rental affordability from what our county-level comparisons suggest.
+
+## Row {height="550px"}
+
+### Supporting County Data
+**Supporting County Data**
+
+The table shows each county's estimated annual rent as a percentage of median household income and whether it falls below the 30% benchmark.
+
+```{r}
+rent_analysis |>
+  select(county, rent_to_income_pct, affordability_group) |>
+  mutate(rent_to_income_pct = round(rent_to_income_pct, 2)) |>
+  rename(
+    County = county,
+    `Rent-to-Income (%)` = rent_to_income_pct,
+    `Affordability Category` = affordability_group
+  ) |>
+  knitr::kable()
+```
+
+# Research Question 3
+
+## Row {height="500px"}
+
+### Relationship Between Income and Rent
+**Relationship Between Income and Rent**
+
+Do counties with lower median household income also have lower average monthly rents in 2023?
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4.5
+#| out-width: "75%"
+#| fig-align: center
+
+scatter_plot = ggplot(rent_income_joined,
+       aes(x = income_2023, y = avg_monthly_rent)) +
+  geom_point(color = "blue", size = 3) +
+  labs(
+    title = "Relationship Between Household Income and Rent",
+    subtitle = "Washington counties in 2023",
+    x = "Median Annual Household Income ($)",
+    y = "Average Monthly Rent ($)"
+  ) +
+  theme_minimal()
+ggplotly(scatter_plot,
+         tooltip = c("text", "x", "y"))
+```
+
+## Row {height="300px"}
+
+**Written Analysis**
+
+We chose a scatterplot because it allows us to visualize the relationship between two numerical variables: median annual household income and average monthly rent. Each point represents one of the 20 Washington counties included in our joined dataset.
+
+The scatterplot shows a clear positive relationship between median household income and average monthly rent. Counties with lower household incomes generally have lower rental costs, while counties with higher household incomes tend to have higher rental costs. For example, King County has a median household income of approximately 119,926 and an average monthly rent of 2,146, making it the highest in both categories among the counties analyzed.
+
+However, some counties with similar household incomes have different rental costs, suggesting that income is not the only factor associated with rental prices. These findings also do not necessarily mean that counties with lower rental costs are more affordable, since affordability depends on both income and rent.
+
+# Coding Notes
+
+## Row
+
+### Data Cleaning Tools
+
+**Data Cleaning and Mapping Tools**
+
+- **`trimws()`**: Removes leading and trailing whitespace from county names. We needed this to ensure county names matched when joining our datasets.
+- **`gsub()`**: Replaces all occurrences of specified text. We needed this to remove commas from income values before converting them into numbers.
+ calculations using household income.
+- **`str_squish()`**: Removes unnecessary whitespace from county names, including repeated spaces within names.
+- **`str_remove()`**: Removes specified text. We used it to remove the word "County" from county names.
+- **`rowMeans()`**: Calculates the average across multiple columns in each row. This allowed us to calculate average monthly rent without manually adding all 12 months.
+- **`if_all()`**: Checks whether all selected columns meet a condition. This allowed us to check for missing rental observations across all 12 months without checking each column individually.
+- **`coord_quickmap()`**: Maintains appropriate geographic proportions on the map.
+- **`scale_fill_viridis_c()`**: Applies a continuous color scale to represent differences in income-to-rent ratios.
+
+## Row
+
+### Dashboard Formatting Tools
+
+**Dashboard Formatting Tools**
+
+- **`knitr::kable()`**: Formats data into readable tables. This improves readability compared with displaying raw data output.
+- **`code-fold: true`**: Allows users to expand and collapse code blocks. This keeps the dashboard organized while maintaining code accessibility.
+- **`echo: true`**: Displays the R code used to generate our tables and visualizations so readers can validate our analysis.
+
+### Learning Process
+
+**Learning Process**
+
+We used a combination of prior programming knowledge and Claude to understand and implement unfamiliar tools. For the data cleaning and mapping functions, we used Google search to understand and look up their syntax and tested the results in RStudio. For the dashboard formatting tools, we experimented with different settings and rendered the dashboard to verify that the formatting worked as intended.
+
+# Conclusion
+
+## Row
+
+### Major Findings
+
+**Major Findings**
+
+Our project examined the relationship between rental costs and median household income across Washington counties in 2023. By combining Zillow's rental estimates with OFM's household income data, we were able to compare rental costs relative to local income rather than examining rental prices alone. Our geographical analysis showed differences in income-to-rent ratios across the counties included in our dataset, ranging from approximately 3.48 in Skagit County to 4.75 in Cowlitz County. These differences demonstrate that relative rental affordability varies across Washington counties.
+
+Our second analysis found that all 20 counties in our sample had estimated rent-to-income ratios below the 30% benchmark, with a median ratio of approximately 23.67%. However, one of our most interesting findings was that counties with higher rents were not necessarily less affordable relative to local household income. King County, despite having the highest monthly rent in our sample, had the second-lowest rent-to-income ratio. In contrast, Whitman County had considerably lower monthly rent but the second-highest ratio. Our third analysis also indicated a positive relationship between median household income and average monthly rent, suggesting that counties with higher household incomes generally have higher rental prices. Together, these findings demonstrate the importance of considering both income and rental costs when comparing housing affordability.
+
+## Row
+
+### Limitations and Future Research
+
+**Limitations and Future Research**
+
+However, our analysis has several limitations. Only 20 of Washington's 39 counties were included because complete rental observations were unavailable for the remaining counties. This limits the ability of our findings to represent Washington as a whole. Additionally, the income dataset includes both homeowners and renters, while Zillow's estimates represent market rent rather than actual household rental payments. Consequently, our analysis may underestimate the housing cost burden experienced by renters with lower household incomes, potentially making housing appear more affordable than it actually is for some residents.
+
+Future research could incorporate renter-specific income data, utility expenses, household characteristics, housing types, and the number of income earners within households. Accounting for differences in regional living expenses, such as groceries, transportation, and healthcare, could also help determine whether a relatively low rent-to-income ratio translates into greater purchasing power and financial well-being. Finally, comparing these measurements across multiple years could provide a better understanding of how rental affordability changes over time.
+
+# Group Information
+
+## Row
+
+### Project Information
+
+**Project Information**
+
+**Group:** AG-9
+
+**Project Topic:** Housing Affordability Across Washington Counties in 2023
+
+### Group Members
+
+**Group Members**
+
+- Rishikesh Ravi
+- Ricky Tran
+- Muhamed Toure
+
